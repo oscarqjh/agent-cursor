@@ -1,7 +1,7 @@
 {
   "name": "agent-cursor",
   "version": "0.1.0",
-  "description": "Cursor movement and input for browser and desktop automation",
+  "description": "Agent-driven cursor movement and input for browsers and desktops",
   "type": "module",
   "main": "./src/index.js",
   "exports": "./src/index.js",

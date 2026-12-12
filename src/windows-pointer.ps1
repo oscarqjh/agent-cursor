@@ -39,6 +39,9 @@ public static class AgentCursorNative
     private static extern bool SetPhysicalCursorPos(int x, int y);
 
     [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
 
     public static Point Position()
@@ -63,6 +66,9 @@ public static class AgentCursorNative
     }
 }
 '@
+
+# Use per-monitor DPI awareness so mixed-scale monitors share physical coordinates.
+[void][AgentCursorNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
 
 $downFlags = @{ left = 0x0002; right = 0x0008; middle = 0x0020 }
 $upFlags = @{ left = 0x0004; right = 0x0010; middle = 0x0040 }

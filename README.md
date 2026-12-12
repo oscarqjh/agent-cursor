@@ -1,6 +1,6 @@
 # Agent Cursor
 
-`agent-cursor` is a Node.js library for browser and desktop pointer automation. It supports coordinate and element targeting, eased movement, clicks, drags, and scrolling.
+`agent-cursor` is a Node.js library that gives software agents control of browser and desktop pointers. It supports coordinate and element targeting, eased movement, clicks, drags, and scrolling.
 
 ## Install locally
 
