@@ -12,7 +12,7 @@ npm install 'C:\Users\User\Documents\NTU_WORK\agent-cursor'
 
 ## Browser
 
-`WebCursor` takes a Playwright `Page`. If your project does not already use Playwright, run `npm install playwright` and `npx playwright install chromium`.
+`WebCursor` accepts a Selenium WebDriver or a Playwright `Page`. Install the driver in the calling project. The example uses `npm install playwright` and `npx playwright install chromium`.
 
 ```js
 import { chromium } from 'playwright';
@@ -70,7 +70,55 @@ To supply your own desktop backend, pass `new SystemCursor({ adapter })`. The ad
 | `dragAndDrop(from, to, options)` | Accepts `button`, `fromOptions`, and `toOptions`. Each leg takes its own movement options. |
 | `generatePath(from, to, options)` | Standalone export that returns the start, interpolated points, and destination. Takes `steps` and an optional `controlPoint`. |
 
-Movement options include `duration` (160 ms by default), `steps` (12 by default, or 1 at zero duration), `controlPoint` (an optional `[x, y]` Bézier control point), and `absoluteOffset` (interpret a coordinate target as a delta). Click options include `button` (`left`, `middle`, or `right`), `clicks` (default 1), and `clickDuration` (hold time in milliseconds, default 0).
+Movement options include `duration` (160 ms by default), `steady`, `agentCurve` (a trajectory with a `points` array), and `absoluteOffset` (interpret a coordinate target as a delta). Pass `steps` or `controlPoint` to select the deterministic `generatePath` path. At zero duration with no curve options, the pointer moves directly to the target. Click options include `button` (`left`, `middle`, or `right`), `clicks` (default 1), and `clickDuration` (hold time in milliseconds, default 0).
+
+## Positional API
+
+The positional signatures are available alongside the options-object methods above. Positional durations and holds use seconds.
+
+| Browser method | Positional arguments |
+| --- | --- |
+| `move_to` | `element, relative_position = null, absolute_offset = false, origin_coordinates = null, steady = false` |
+| `click_on` | `element, number_of_clicks = 1, click_duration = 0, relative_position = null, absolute_offset = false, origin_coordinates = null, steady = false` |
+| `click` | `number_of_clicks = 1, click_duration = 0` |
+| `move_by_offset` | `x, y, steady = false` |
+| `drag_and_drop` | `from, to, from_relative_position = null, to_relative_position = null, steady = false` |
+| `control_scroll_bar` | `element, amount_by_percentage, orientation = 'horizontal', steady = false` |
+| `scroll_into_view_of_element` | `element` |
+| `show_cursor` | No arguments |
+
+The positional browser methods pick a point between 20% and 79% of each element axis when no relative position is supplied. `control_scroll_bar` holds the button while moving along the track. For a native range input that responds to track clicks, use `controlScrollBar` to select a value directly. Passing `null` as the drop target makes `drag_and_drop` click the source.
+
+| Desktop method | Positional arguments |
+| --- | --- |
+| `move_to` | `point, duration = null, agent_curve = null, steady = false` |
+| `click_on` | `point, clicks = 1, click_duration = 0, steady = false` |
+| `drag_and_drop` | `from_point, to_point, duration = null, steady = false` |
+
+A desktop drag accepts either the total duration or `[approachSeconds, dragSeconds]`. Desktop movements without a duration choose a duration between 0.5 and 2 seconds. `SystemCursor.move_to(...)` is also available for a single operation.
+
+## Trajectory utilities
+
+`AgentMouseTrajectory` generates the curve by sampling control points, evaluating a Bézier curve, applying vertical distortion, and selecting samples with a tween. The positional cursor methods use this trajectory generator by default.
+
+```js
+import { AgentMouseTrajectory, SystemCursor } from 'agent-cursor';
+
+const path = new AgentMouseTrajectory([100, 150], [250, 300], {
+  knots_count: 2,
+  distortion_frequency: 0.5,
+  target_points: 40,
+});
+await SystemCursor.move_to([250, 300], 0.8, path);
+```
+
+`AgentMouseTrajectory` and `BezierCalculator` are also available from `agent-cursor/utilities/agent-curve-generator`. The generator accepts `offset_boundary_x`, `offset_boundary_y`, `left_boundary`, `right_boundary`, `down_boundary`, `up_boundary`, `knots_count`, `distortion_mean`, `distortion_st_dev`, `distortion_frequency`, `tweening`, and `target_points`. The `WebAdjuster`, `calculate_absolute_offset`, and `generate_random_curve_parameters` exports are available from the package root. The parameter helper accepts `{ size: [width, height], web: boolean }` followed by the start and destination.
+
+## Recorder and demos
+
+On Windows, run `npx agent-cursor-recorder` from a project with the library installed. Choose a destination, turn recording on, and press **Z** to record a move or **Ctrl** to record a click. Hold **Ctrl** for more than half a second and move the pointer to record a drag. **Finish** writes a runnable `.mjs` file. Run the file from a folder with access to the installed package.
+
+`agent-cursor/demos` exports `start_sys_demo()` and `start_web_demo(driver)`. The browser demo runs against a self-contained page with a Selenium driver. The caller owns the browser session.
 
 Run the test suite with `npm test`.
 

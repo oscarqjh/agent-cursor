@@ -4,8 +4,13 @@
   "description": "Agent-driven cursor movement and input for browsers and desktops",
   "type": "module",
   "main": "./src/index.js",
-  "exports": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./demos": "./src/demos.js",
+    "./utilities/*": "./src/utilities/*.js"
+  },
   "files": ["src"],
+  "bin": { "agent-cursor-recorder": "./src/recorder/agent-cursor-recorder.js" },
   "engines": { "node": ">=20" },
   "scripts": { "test": "node --test" },
   "keywords": ["cursor", "mouse", "playwright", "automation"],

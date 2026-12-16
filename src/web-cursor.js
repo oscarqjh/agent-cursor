@@ -1,37 +1,19 @@
 import { Cursor } from './cursor.js';
 import { readPoint } from './path.js';
-
-function makePointer(page, initialPosition) {
-  if (!page?.mouse || typeof page.locator !== 'function') {
-    throw new TypeError('WebCursor requires a Playwright Page');
-  }
-  let position = readPoint(initialPosition, 'initialPosition');
-  return {
-    position: () => [...position],
-    async move(x, y) {
-      await page.mouse.move(x, y);
-      position = [x, y];
-    },
-    down: (button, clickCount) => page.mouse.down({ button, clickCount }),
-    up: (button, clickCount) => page.mouse.up({ button, clickCount }),
-    scroll: (x, y) => page.mouse.wheel(x, y),
-  };
-}
+import { randomInteger } from './utilities/calculate-and-randomize.js';
+import { createWebPointer, WebAdjuster } from './utilities/web-adjuster.js';
 
 export class WebCursor extends Cursor {
-  #page;
-
-  constructor(page, { initialPosition = [0, 0] } = {}) {
-    super(makePointer(page, initialPosition));
-    this.#page = page;
+  constructor(driver, { initialPosition = [0, 0] } = {}) {
+    const pointer = createWebPointer(driver, initialPosition);
+    super(pointer);
+    this.agent = new WebAdjuster(driver, { initialPosition, pointer });
+    this.origin_coordinates = [...initialPosition];
   }
 
   #element(target) {
-    const element = typeof target === 'string' ? this.#page.locator(target) : target;
-    if (typeof element?.scrollIntoViewIfNeeded !== 'function' ||
-        typeof element?.boundingBox !== 'function') {
-      throw new TypeError('target must be a Playwright locator, element handle, selector, or [x, y]');
-    }
+    const element = this.agent.element(target);
+    if (!element) throw new TypeError('target must be a web element, selector, or [x, y]');
     return element;
   }
 
@@ -43,8 +25,8 @@ export class WebCursor extends Cursor {
       throw new RangeError('relativePosition values must be between 0 and 1');
     }
     const element = this.#element(target);
-    await element.scrollIntoViewIfNeeded({ timeout });
-    const bounds = await element.boundingBox({ timeout });
+    await this.pointer.scrollIntoView(element, { timeout });
+    const bounds = await this.pointer.bounds(element, { timeout });
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
       throw new Error('Target element has no visible bounds');
     }
@@ -56,7 +38,7 @@ export class WebCursor extends Cursor {
   }
 
   scrollIntoViewOfElement(target, { timeout } = {}) {
-    return this.enqueue(() => this.#element(target).scrollIntoViewIfNeeded({ timeout }));
+    return this.enqueue(() => this.pointer.scrollIntoView(this.#element(target), { timeout }));
   }
 
   async controlScrollBar(target, amount, { orientation = 'horizontal', ...options } = {}) {
@@ -71,7 +53,7 @@ export class WebCursor extends Cursor {
   }
 
   showCursor() {
-    return this.enqueue(() => this.#page.evaluate(() => {
+    return this.enqueue(() => this.pointer.evaluate(() => {
       if (document.querySelector('[data-agent-cursor]')) return;
       const dot = document.createElement('div');
       dot.setAttribute('data-agent-cursor', '');
@@ -80,8 +62,8 @@ export class WebCursor extends Cursor {
         position: 'fixed',
         top: '0',
         left: '0',
-        width: '8px',
-        height: '8px',
+        width: '5px',
+        height: '5px',
         borderRadius: '50%',
         background: 'red',
         pointerEvents: 'none',
@@ -90,9 +72,90 @@ export class WebCursor extends Cursor {
       });
       document.documentElement.append(dot);
       document.addEventListener('mousemove', ({ clientX, clientY }) => {
-        dot.style.transform = `translate(${clientX - 4}px, ${clientY - 4}px)`;
+        dot.style.transform = `translate(${clientX}px, ${clientY}px)`;
         dot.style.visibility = 'visible';
       });
     }));
+  }
+
+  async #scroll(target) {
+    if (Array.isArray(target)) return true;
+    const element = this.agent.element(target);
+    if (!element) return false;
+    await this.pointer.scrollIntoView(element);
+    return true;
+  }
+
+  async #moveTo(element, relative_position, absolute_offset, origin_coordinates, steady) {
+    if (!await this.#scroll(element)) return false;
+    this.origin_coordinates = await this.agent.move_to(
+      element, origin_coordinates ?? this.pointer.position(), absolute_offset, relative_position, null, steady,
+    );
+    return this.origin_coordinates;
+  }
+
+  move_to(element, relative_position = null, absolute_offset = false, origin_coordinates = null, steady = false) {
+    return this.enqueue(() =>
+      this.#moveTo(element, relative_position, absolute_offset, origin_coordinates, steady));
+  }
+
+  async #click(number_of_clicks, click_duration) {
+    await this.press({
+      clicks: number_of_clicks, clickDuration: click_duration * 1000, incrementClickCount: false,
+      pauseAfterClick: () => randomInteger(170, 281),
+    });
+    return true;
+  }
+
+  click(number_of_clicks = 1, click_duration = 0) {
+    if (typeof number_of_clicks === 'object') return super.click(number_of_clicks);
+    return this.enqueue(() => this.#click(number_of_clicks, click_duration));
+  }
+
+  click_on(
+    element, number_of_clicks = 1, click_duration = 0, relative_position = null,
+    absolute_offset = false, origin_coordinates = null, steady = false,
+  ) {
+    return this.enqueue(async () => {
+      await this.#moveTo(element, relative_position, absolute_offset, origin_coordinates, steady);
+      return this.#click(number_of_clicks, click_duration);
+    });
+  }
+
+  move_by_offset(x, y, steady = false) {
+    return this.enqueue(async () => {
+      await this.#moveTo([x, y], null, true, null, steady);
+      return true;
+    });
+  }
+
+  drag_and_drop(from, to, fromRelative = null, toRelative = null, steady = false) {
+    return this.enqueue(async () => {
+      await this.#moveTo(from, fromRelative);
+      if (to == null) {
+        await this.press();
+      } else {
+        await this.withButtonHeld('left', () => this.#moveTo(to, toRelative, false, null, steady));
+      }
+      return true;
+    });
+  }
+
+  control_scroll_bar(element, amount_by_percentage, orientation = 'horizontal', steady = false) {
+    return this.enqueue(async () => {
+      await this.#moveTo(element);
+      const offset = randomInteger(0, 101) / 100;
+      const target = orientation === 'horizontal' ? [amount_by_percentage, offset] : [offset, amount_by_percentage];
+      await this.withButtonHeld('left', () => this.#moveTo(element, target, false, null, steady));
+      return true;
+    });
+  }
+
+  scroll_into_view_of_element(element) {
+    return this.enqueue(() => this.#scroll(element));
+  }
+
+  show_cursor() {
+    return this.showCursor();
   }
 }

@@ -36,10 +36,13 @@ public static class AgentCursorNative
     private static extern bool GetPhysicalCursorPos(out Point point);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetPhysicalCursorPos(int x, int y);
+    private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int index);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
@@ -54,8 +57,8 @@ public static class AgentCursorNative
 
     public static void Move(int x, int y)
     {
-        if (!SetPhysicalCursorPos(x, y))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!SetCursorPos(x, y))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not move the cursor.");
     }
 
     public static void SendMouseEvent(uint flags, int data)
@@ -81,6 +84,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             position {
                 $point = [AgentCursorNative]::Position()
                 $value = @($point.X, $point.Y)
+            }
+            size {
+                $value = @([AgentCursorNative]::GetSystemMetrics(0), [AgentCursorNative]::GetSystemMetrics(1))
             }
             move { [AgentCursorNative]::Move($request.args[0], $request.args[1]) }
             down { [AgentCursorNative]::SendMouseEvent($downFlags[$request.args[0]], 0) }

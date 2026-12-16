@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { generatePath, readPoint } from './path.js';
+import { AgentMouseTrajectory } from './utilities/agent-curve-generator.js';
+import { trajectoryOptions } from './utilities/calculate-and-randomize.js';
 
 function milliseconds(value, name) {
   if (!Number.isFinite(value) || value < 0 || value > 2 ** 31 - 1) {
@@ -38,23 +40,39 @@ export class Cursor {
     return [x + point[0], y + point[1]];
   }
 
+  async curvePoints(origin, destination, { agentCurve, steady = false } = {}) {
+    if (agentCurve) return agentCurve.points;
+    const geometry = { size: await this.pointer.size?.(), web: this.pointer.web };
+    return new AgentMouseTrajectory(
+      origin, destination, trajectoryOptions(geometry, origin, destination, steady),
+    ).points;
+  }
+
   async move(target, options) {
-    const { duration = 160, steps = duration === 0 ? 1 : undefined, controlPoint } = options;
+    const { duration = 160, steps, controlPoint, agentCurve } = options;
     milliseconds(duration, 'duration');
     const origin = await this.pointer.position();
     const destination = await this.resolveTarget(target, options, origin);
-    const path = generatePath(origin, destination, { steps, controlPoint });
-    if (origin[0] === destination[0] && origin[1] === destination[1] && controlPoint === undefined) {
+    const manualPath = !agentCurve && (steps !== undefined || controlPoint !== undefined || duration === 0);
+    if (origin[0] === destination[0] && origin[1] === destination[1] && !agentCurve && controlPoint === undefined) {
       return destination;
     }
-    const startedAt = performance.now();
-    const stepDuration = duration / (path.length - 1);
-    for (let index = 1; index < path.length; index += 1) {
-      const remaining = startedAt + stepDuration * index - performance.now();
-      if (remaining >= 1) await delay(remaining);
-      await this.pointer.move(...path[index]);
-    }
+    const path = manualPath
+      ? generatePath(origin, destination, { steps: steps ?? (duration === 0 ? 1 : undefined), controlPoint })
+      : await this.curvePoints(origin, destination, options);
+    await this.movePath(path.slice(1), duration);
     return destination;
+  }
+
+  async movePath(path, duration) {
+    milliseconds(duration, 'duration');
+    const startedAt = performance.now();
+    const stepDuration = duration / path.length;
+    for (const [index, point] of path.entries()) {
+      const remaining = startedAt + stepDuration * (index + 1) - performance.now();
+      if (remaining >= 1) await delay(remaining);
+      await this.pointer.move(...point);
+    }
   }
 
   position() {
@@ -69,20 +87,24 @@ export class Cursor {
     return this.moveTo([x, y], { ...options, absoluteOffset: true });
   }
 
-  async press({ button = 'left', clicks = 1, clickDuration = 0 } = {}) {
+  async press({
+    button = 'left', clicks = 1, clickDuration = 0, pauseAfterClick, incrementClickCount = true,
+  } = {}) {
     checkButton(button);
     milliseconds(clickDuration, 'clickDuration');
-    if (!Number.isSafeInteger(clicks) || clicks < 1) {
-      throw new RangeError('clicks must be a positive integer');
+    if (!Number.isSafeInteger(clicks) || clicks < 0) {
+      throw new RangeError('clicks must be a nonnegative integer');
     }
 
     for (let count = 1; count <= clicks; count += 1) {
-      await this.pointer.down(button, count);
+      const clickCount = incrementClickCount ? count : 1;
+      await this.pointer.down(button, clickCount);
       try {
         if (clickDuration > 0) await delay(clickDuration);
       } finally {
-        await this.pointer.up(button, count);
+        await this.pointer.up(button, clickCount);
       }
+      if (pauseAfterClick) await delay(pauseAfterClick());
     }
   }
 
@@ -100,15 +122,19 @@ export class Cursor {
   dragAndDrop(from, to, options = {}) {
     return this.enqueue(async () => {
       const { button = 'left', fromOptions = {}, toOptions = {} } = options;
-      checkButton(button);
       await this.move(from, fromOptions);
-      await this.pointer.down(button, 1);
-      try {
-        await this.move(to, toOptions);
-      } finally {
-        await this.pointer.up(button, 1);
-      }
+      await this.withButtonHeld(button, () => this.move(to, toOptions));
     });
+  }
+
+  async withButtonHeld(button, action) {
+    checkButton(button);
+    await this.pointer.down(button, 1);
+    try {
+      await action();
+    } finally {
+      await this.pointer.up(button, 1);
+    }
   }
 
   scroll(deltaX, deltaY) {
