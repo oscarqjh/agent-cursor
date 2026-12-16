@@ -37,6 +37,13 @@ export class WebCursor extends Cursor {
     ];
   }
 
+  async move(target, options) {
+    const destination = await super.move(target, options);
+    this.origin_coordinates = this.pointer.position();
+    this.agent.origin_coordinate = [...this.origin_coordinates];
+    return destination;
+  }
+
   scrollIntoViewOfElement(target, { timeout } = {}) {
     return this.enqueue(() => this.pointer.scrollIntoView(this.#element(target), { timeout }));
   }
@@ -54,42 +61,48 @@ export class WebCursor extends Cursor {
 
   showCursor() {
     return this.enqueue(() => this.pointer.evaluate(() => {
-      if (document.querySelector('[data-agent-cursor]')) return;
-      const dot = document.createElement('div');
-      dot.setAttribute('data-agent-cursor', '');
-      dot.setAttribute('aria-hidden', 'true');
-      Object.assign(dot.style, {
-        position: 'fixed',
-        top: '0',
-        left: '0',
-        width: '5px',
-        height: '5px',
-        borderRadius: '50%',
-        background: 'red',
-        pointerEvents: 'none',
-        zIndex: '2147483647',
-        visibility: 'hidden',
-      });
-      document.documentElement.append(dot);
+      const installed = Symbol.for('agent-cursor-marker');
+      if (document[installed]) return;
+      document[installed] = true;
+      let dot;
       document.addEventListener('mousemove', ({ clientX, clientY }) => {
-        dot.style.transform = `translate(${clientX}px, ${clientY}px)`;
-        dot.style.visibility = 'visible';
+        if (!dot) {
+          dot = document.createElement('div');
+          dot.setAttribute('data-agent-cursor', '');
+          dot.setAttribute('aria-hidden', 'true');
+          Object.assign(dot.style, {
+            position: 'fixed',
+            width: '5px',
+            height: '5px',
+            borderRadius: '50%',
+            background: 'red',
+            pointerEvents: 'none',
+            zIndex: '2147483647',
+          });
+          document.body.append(dot);
+        }
+        dot.style.left = `${clientX}px`;
+        dot.style.top = `${clientY}px`;
       });
     }));
   }
 
   async #scroll(target) {
     if (Array.isArray(target)) return true;
-    const element = this.agent.element(target);
-    if (!element) return false;
-    await this.pointer.scrollIntoView(element);
+    if (!target) {
+      console.log('Incorrect element or coordinate values');
+      return false;
+    }
+    const scrollIntoView = this.pointer.scrollIntoViewPositional ?? this.pointer.scrollIntoView;
+    await scrollIntoView.call(this.pointer, target);
     return true;
   }
 
   async #moveTo(element, relative_position, absolute_offset, origin_coordinates, steady) {
-    if (!await this.#scroll(element)) return false;
+    const target = Array.isArray(element) ? element : this.agent.element(element);
+    if (!await this.#scroll(target)) return false;
     this.origin_coordinates = await this.agent.move_to(
-      element, origin_coordinates ?? this.pointer.position(), absolute_offset, relative_position, null, steady,
+      target, origin_coordinates ?? this.origin_coordinates, absolute_offset, relative_position, null, steady,
     );
     return this.origin_coordinates;
   }
@@ -100,10 +113,16 @@ export class WebCursor extends Cursor {
   }
 
   async #click(number_of_clicks, click_duration) {
-    await this.press({
-      clicks: number_of_clicks, clickDuration: click_duration * 1000, incrementClickCount: false,
-      pauseAfterClick: () => randomInteger(170, 281),
-    });
+    if (!Number.isInteger(number_of_clicks)) throw new TypeError('number_of_clicks must be an integer');
+    const clicks = Math.max(0, number_of_clicks);
+    const clickDuration = click_duration * 1000;
+    const pause = () => randomInteger(170, 281);
+    if (clicks === 0) return true;
+    if (!Number.isFinite(clickDuration) || clickDuration < 0 || clickDuration > 2 ** 31 - 1) {
+      throw new RangeError('click_duration must be a nonnegative number of seconds');
+    }
+    if (this.pointer.clickSequence) await this.pointer.clickSequence(clicks, clickDuration, pause);
+    else await this.press({ clicks, clickDuration, incrementClickCount: false, pauseAfterClick: pause });
     return true;
   }
 
@@ -124,7 +143,7 @@ export class WebCursor extends Cursor {
 
   move_by_offset(x, y, steady = false) {
     return this.enqueue(async () => {
-      await this.#moveTo([x, y], null, true, null, steady);
+      this.origin_coordinates = await this.agent.move_to([x, y], null, true, null, null, steady);
       return true;
     });
   }
@@ -144,15 +163,17 @@ export class WebCursor extends Cursor {
   control_scroll_bar(element, amount_by_percentage, orientation = 'horizontal', steady = false) {
     return this.enqueue(async () => {
       await this.#moveTo(element);
-      const offset = randomInteger(0, 101) / 100;
-      const target = orientation === 'horizontal' ? [amount_by_percentage, offset] : [offset, amount_by_percentage];
-      await this.withButtonHeld('left', () => this.#moveTo(element, target, false, null, steady));
+      await this.withButtonHeld('left', async () => {
+        const offset = randomInteger(0, 101) / 100;
+        const target = orientation === 'horizontal' ? [amount_by_percentage, offset] : [offset, amount_by_percentage];
+        await this.#moveTo(element, target, false, null, steady);
+      });
       return true;
     });
   }
 
   scroll_into_view_of_element(element) {
-    return this.enqueue(() => this.#scroll(element));
+    return this.enqueue(() => this.#scroll(Array.isArray(element) ? element : this.agent.element(element)));
   }
 
   show_cursor() {

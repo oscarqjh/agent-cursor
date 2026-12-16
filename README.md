@@ -40,9 +40,9 @@ Targets can be `[x, y]` in viewport CSS pixels, a CSS selector, a Playwright loc
 
 Use one cursor per page and route pointer moves through it to keep its position current. If the page pointer was already moved, pass `{ initialPosition: [x, y] }` to the constructor.
 
-## Windows desktop
+## Desktop
 
-`SystemCursor` controls the active desktop pointer in physical screen pixels. Negative coordinates are supported on monitors to the left of or above the primary display. The built-in adapter uses Windows PowerShell.
+`SystemCursor` controls the active desktop pointer. The default Windows adapter uses physical screen pixels and supports negative coordinates on monitors to the left of or above the primary display. On macOS or Linux with X11, install the optional `@nut-tree-fork/nut-js` provider. macOS requires Accessibility access for the controlling application.
 
 ```js
 import { SystemCursor } from 'agent-cursor';
@@ -56,7 +56,7 @@ try {
 }
 ```
 
-To supply your own desktop backend, pass `new SystemCursor({ adapter })`. The adapter implements `position()` returning `[x, y]`, `move(x, y)`, `down(button, clickCount)`, and `up(button, clickCount)`. It can also implement `scroll(deltaX, deltaY)` and `close()`. Adapter methods may return promises. Windows wheel deltas use native units, with 120 units per standard notch. Positive values scroll right or down.
+To supply your own desktop backend, pass `new SystemCursor({ adapter })`. The adapter implements `position()` returning `[x, y]`, `move(x, y)`, `down(button, clickCount)`, and `up(button, clickCount)`. Optional methods are `size()`, `atPrimaryCorner()`, `scroll(deltaX, deltaY)`, and `close()`. Adapter methods may return promises. The default desktop adapters use 120 wheel units per standard notch. Positive values scroll right or down.
 
 ## Shared API
 
@@ -95,7 +95,7 @@ The positional browser methods pick a point between 20% and 79% of each element 
 | `click_on` | `point, clicks = 1, click_duration = 0, steady = false` |
 | `drag_and_drop` | `from_point, to_point, duration = null, steady = false` |
 
-A desktop drag accepts either the total duration or `[approachSeconds, dragSeconds]`. Desktop movements without a duration choose a duration between 0.5 and 2 seconds. `SystemCursor.move_to(...)` is also available for a single operation.
+A desktop drag accepts either the total duration or `[approachSeconds, dragSeconds]`. Desktop movements without a duration choose a duration between 0.5 and 2 seconds. The positional methods abort with `FailSafeError` at a primary display corner when the adapter implements corner detection. `SystemCursor.move_to(...)` is also available for a single operation.
 
 ## Trajectory utilities
 
@@ -112,13 +112,13 @@ const path = new AgentMouseTrajectory([100, 150], [250, 300], {
 await SystemCursor.move_to([250, 300], 0.8, path);
 ```
 
-`AgentMouseTrajectory` and `BezierCalculator` are also available from `agent-cursor/utilities/agent-curve-generator`. The generator accepts `offset_boundary_x`, `offset_boundary_y`, `left_boundary`, `right_boundary`, `down_boundary`, `up_boundary`, `knots_count`, `distortion_mean`, `distortion_st_dev`, `distortion_frequency`, `tweening`, and `target_points`. The `WebAdjuster`, `calculate_absolute_offset`, and `generate_random_curve_parameters` exports are available from the package root. The parameter helper accepts `{ size: [width, height], web: boolean }` followed by the start and destination.
+`AgentMouseTrajectory` and `BezierCalculator` are also available from `agent-cursor/utilities/agent-curve-generator`. The generator accepts `offset_boundary_x`, `offset_boundary_y`, `left_boundary`, `right_boundary`, `down_boundary`, `up_boundary`, `knots_count`, `distortion_mean`, `distortion_st_dev`, `distortion_frequency`, `tweening`, and `target_points`. The `WebAdjuster`, `calculate_absolute_offset`, and `generate_random_curve_parameters` exports are available from the package root. The parameter helper accepts a driver or `{ size: [width, height], web: boolean }` followed by the start and destination. Use `await` when passing a live browser driver or element to either helper.
 
 ## Recorder and demos
 
-On Windows, run `npx agent-cursor-recorder` from a project with the library installed. Choose a destination, turn recording on, and press **Z** to record a move or **Ctrl** to record a click. Hold **Ctrl** for more than half a second and move the pointer to record a drag. **Finish** writes a runnable `.mjs` file. Run the file from a folder with access to the installed package.
+On Windows, run `npx agent-cursor-recorder` from a project with the library installed. Choose a destination, turn recording on, and press **Z** to record a move or left **Ctrl** to record a click. Hold left **Ctrl** for more than half a second and move the pointer to record a drag. **Finish** writes a runnable `.mjs` file. Run the file from a folder with access to the installed package. For programmatic access, `agent-cursor/recorder` exports `recordActions()`, `launchRecorder()`, and `renderRecordedScript(actions)`.
 
-`agent-cursor/demos` exports `start_sys_demo()` and `start_web_demo(driver)`. The browser demo runs against a self-contained page with a Selenium driver. The caller owns the browser session.
+`agent-cursor/demos` exports `start_sys_demo()` and `start_web_demo(driver)`. The browser demo runs against a self-contained page. Pass a Selenium driver to keep control of its session, or omit it to open and close a Chrome session with the installed `selenium-webdriver` package.
 
 Run the test suite with `npm test`.
 

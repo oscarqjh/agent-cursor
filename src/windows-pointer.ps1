@@ -15,6 +15,21 @@ public static class AgentCursorNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct Rectangle
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public Rectangle Monitor;
+        public Rectangle WorkArea;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MouseInput
     {
         public int X;
@@ -38,6 +53,12 @@ public static class AgentCursorNative
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetCursorPos(int x, int y);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Point point, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
@@ -57,15 +78,52 @@ public static class AgentCursorNative
 
     public static void Move(int x, int y)
     {
-        if (!SetCursorPos(x, y))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not move the cursor.");
+        if (SetCursorPos(x, y)) return;
+        int error = Marshal.GetLastWin32Error();
+        Point current = Position();
+        if (current.X == x && current.Y == y) return;
+
+        var point = new Point { X = x, Y = y };
+        // A curve can cross the gap between displays in an irregular layout.
+        if (MonitorFromPoint(point, 0) == IntPtr.Zero)
+        {
+            IntPtr monitor = MonitorFromPoint(point, 2);
+            var info = new MonitorInfo { Size = (uint)Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            {
+                Rectangle bounds = info.Monitor;
+                x = Math.Max(bounds.Left, Math.Min(x, bounds.Right - 1));
+                y = Math.Max(bounds.Top, Math.Min(y, bounds.Bottom - 1));
+                if (SetCursorPos(x, y)) return;
+            }
+        }
+
+        // Send an absolute event when the desktop rejects a direct reposition.
+        int left = GetSystemMetrics(76);
+        int top = GetSystemMetrics(77);
+        int width = GetSystemMetrics(78);
+        int height = GetSystemMetrics(79);
+        if (x >= left && x < left + width && y >= top && y < top + height)
+        {
+            int normalizedX = Math.Min(65535, (int)Math.Ceiling((x - left) * 65536.0 / width));
+            int normalizedY = Math.Min(65535, (int)Math.Ceiling((y - top) * 65536.0 / height));
+            const uint absoluteVirtualMove = 0x8000 | 0x4000 | 0x0001;
+            if (TryMouseInput(new MouseInput { X = normalizedX, Y = normalizedY, Flags = absoluteVirtualMove }))
+                return;
+        }
+        throw new Win32Exception(error, String.Format("Windows could not move the cursor to ({0}, {1}).", x, y));
     }
 
     public static void SendMouseEvent(uint flags, int data)
     {
-        var input = new Input { Mouse = new MouseInput { Flags = flags, Data = data } };
-        if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input))) != 1)
+        if (!TryMouseInput(new MouseInput { Flags = flags, Data = data }))
             throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    private static bool TryMouseInput(MouseInput mouse)
+    {
+        var input = new Input { Mouse = mouse };
+        return SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input))) == 1;
     }
 }
 '@
@@ -87,6 +145,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             size {
                 $value = @([AgentCursorNative]::GetSystemMetrics(0), [AgentCursorNative]::GetSystemMetrics(1))
+            }
+            atPrimaryCorner {
+                $point = [AgentCursorNative]::Position()
+                $value = ($point.X -in 0, ([AgentCursorNative]::GetSystemMetrics(0) - 1)) -and
+                         ($point.Y -in 0, ([AgentCursorNative]::GetSystemMetrics(1) - 1))
             }
             move { [AgentCursorNative]::Move($request.args[0], $request.args[1]) }
             down { [AgentCursorNative]::SendMouseEvent($downFlags[$request.args[0]], 0) }

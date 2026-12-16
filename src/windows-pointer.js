@@ -79,6 +79,10 @@ export class WindowsPointer {
     return this.#send('size');
   }
 
+  atPrimaryCorner() {
+    return this.#send('atPrimaryCorner');
+  }
+
   move(x, y) {
     return this.#send('move', [Math.round(x), Math.round(y)]);
   }

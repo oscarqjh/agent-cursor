@@ -35,20 +35,26 @@ export class AgentMouseTrajectory {
     if (![left, right, down, up].every(AgentMouseTrajectory.check_if_numeric)) {
       throw new TypeError('Boundaries must be numeric values');
     }
+    if (typeof count === 'boolean') count = Number(count);
     if (!Number.isInteger(count) || count < 0) count = 0;
     if (left > right || down > up) throw new RangeError('Lower boundaries must not exceed upper boundaries');
 
-    const sample = (minimum, maximum, integerBounds) => {
-      minimum = Math.trunc(minimum);
-      maximum = Math.trunc(maximum);
-      if (minimum === maximum && integerBounds && minimum > 0) minimum = 0;
-      if (count > 0 && minimum === maximum) throw new RangeError('Cannot sample an empty boundary range');
+    const integerBounds = [left, right, down, up].every(value => Number.isInteger(Number(value)));
+    const sample = (minimum, maximum) => {
+      // An empty integer range uses its lower bound as the population size.
+      if (integerBounds && Number(minimum) === Number(maximum)) {
+        maximum = Number(minimum);
+        minimum = 0;
+      } else {
+        minimum = Math.trunc(minimum);
+        maximum = Math.trunc(maximum);
+      }
+      if (maximum <= minimum && count > 0) throw new RangeError('Cannot sample an empty boundary range');
       return Array.from({ length: count }, () =>
         minimum + Math.floor(this.random() * (maximum - minimum)));
     };
-    const integerBounds = [left, right, down, up].every(Number.isInteger);
-    const xs = sample(left, right, integerBounds);
-    const ys = sample(down, up, integerBounds);
+    const xs = sample(left, right);
+    const ys = sample(down, up);
     return xs.map((x, index) => [x, ys[index]]);
   }
 
@@ -67,13 +73,15 @@ export class AgentMouseTrajectory {
     if (!this.check_if_list_of_points(points) || points.length === 0) {
       throw new TypeError('points must be valid list of points');
     }
-    if (frequency < 0 || frequency > 1) throw new RangeError('distortion_frequency must be in range [0,1]');
-    if (deviation < 0) throw new RangeError('distortion_st_dev must be nonnegative');
+    if (!(frequency >= 0 && frequency <= 1)) throw new RangeError('distortion_frequency must be in range [0,1]');
 
-    const interior = points.slice(1, -1).map(([x, y]) => {
+    const interior = points.slice(1, -1).map(point => {
+      const x = point[0];
+      const y = Number(point[1]);
       if (this.random() >= frequency) return [x, y];
+      if (deviation < 0) throw new RangeError('distortion_st_dev must be nonnegative');
       const normal = Math.sqrt(-2 * Math.log(1 - this.random())) * Math.cos(2 * Math.PI * this.random());
-      return [x, y + (mean + deviation * normal)];
+      return [x, y + (Number(mean) + deviation * normal)];
     });
     return [points[0], ...interior, points.at(-1)];
   }
@@ -88,32 +96,36 @@ export class AgentMouseTrajectory {
     return Array.from({ length: count }, (_, index) => {
       const sample = Math.trunc(tween(index / (count - 1)) * (points.length - 1));
       const point = points.at(sample);
-      if (!point) throw new RangeError('Tween produced an invalid point index');
+      if (!Number.isInteger(sample) || !point) throw new RangeError('Tween produced an invalid point index');
       return point;
     });
   }
 
   static check_if_numeric(value) {
-    return typeof value === 'number';
+    return typeof value === 'number' || typeof value === 'boolean';
   }
 
   check_if_list_of_points(points) {
-    return Array.isArray(points) && points.every(point =>
-      Array.isArray(point) && point.length === 2 && point.every(AgentMouseTrajectory.check_if_numeric));
+    if (!Array.isArray(points)) return false;
+    for (const point of points) {
+      if (point?.length !== 2 || !AgentMouseTrajectory.check_if_numeric(point[0]) ||
+          !AgentMouseTrajectory.check_if_numeric(point[1])) return false;
+    }
+    return true;
   }
 }
 
 export class BezierCalculator {
   static binomial(n, k) {
-    if (!Number.isInteger(n) || !Number.isInteger(k) || k < 0 || k > n) {
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(k) || k < 0 || k > n) {
       throw new RangeError('Expected integers with 0 <= k <= n');
     }
     const terms = Math.min(k, n - k);
-    let result = 1;
+    let result = 1n;
     for (let index = 1; index <= terms; index += 1) {
-      result = result * (n - index + 1) / index;
+      result = result * BigInt(n - index + 1) / BigInt(index);
     }
-    return result;
+    return Number(result);
   }
 
   static bernstein_polynomial_point(x, i, n) {
@@ -136,6 +148,7 @@ export class BezierCalculator {
   }
 
   static calculate_points_in_curve(count, points) {
+    if (!Number.isInteger(count)) throw new TypeError('count must be an integer');
     if (count === 1) throw new RangeError('A curve requires at least two samples');
     const bernstein = BezierCalculator.bernstein_polynomial(points);
     return Array.from({ length: count }, (_, index) => bernstein(index / (count - 1)));

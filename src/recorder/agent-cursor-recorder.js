@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,7 @@ export function renderRecordedScript(actions) {
   ].join('\n');
 }
 
-export async function launchRecorder() {
+export async function recordActions() {
   if (process.platform !== 'win32') throw new Error('The Agent Cursor recorder requires Windows');
   const powershell = join(process.env.SystemRoot ?? 'C:/Windows',
     'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -33,7 +33,11 @@ export async function launchRecorder() {
     '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command',
     '& ([scriptblock]::Create([IO.File]::ReadAllText($env:AGENT_CURSOR_RECORDER_SCRIPT)))',
   ], { env: { ...process.env, AGENT_CURSOR_RECORDER_SCRIPT: recorder } });
-  const result = JSON.parse(stdout.trim() || 'null');
+  return JSON.parse(stdout.trim() || 'null');
+}
+
+export async function launchRecorder() {
+  const result = await recordActions();
   if (result) {
     const output = join(result.destination, `${result.file}.mjs`);
     await writeFile(output, renderRecordedScript(result.actions), 'utf8');
@@ -41,7 +45,8 @@ export async function launchRecorder() {
   }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const output = await launchRecorder();
     if (output) console.log(output);

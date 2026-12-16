@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 public static class AgentCursorRecorderNative {
     [DllImport("user32.dll")]
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int key);
 }
 '@
 [void][AgentCursorRecorderNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
@@ -77,7 +79,8 @@ $timer.Add_Tick({
 $browse.Add_Click({
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
     try {
-        if ($dialog.ShowDialog($window) -eq 'OK') { $destination.Text = $dialog.SelectedPath }
+        $null = $dialog.ShowDialog($window)
+        $destination.Text = $dialog.SelectedPath
     } finally {
         $dialog.Dispose()
     }
@@ -88,14 +91,19 @@ $toggle.Add_Click({
     Draw-Indicator
 })
 $window.Add_Click({ $toggle.Focus() })
+$window.Add_KeyPress({
+    param($sender, $eventArgs)
+    if (-not $state.recording -or $window.ActiveControl -in @($fileName, $destination)) { return }
+    if ($eventArgs.KeyChar -ceq 'z') {
+        $state.actions.Add(@{ type = 'move'; from = @(Get-CursorPoint) })
+        $eventArgs.Handled = $true
+    }
+})
 $window.Add_KeyDown({
     param($sender, $eventArgs)
     if (-not $state.recording -or $window.ActiveControl -in @($fileName, $destination)) { return }
-    if ($eventArgs.KeyCode -eq 'Z' -and -not $eventArgs.Control) {
-        $state.actions.Add(@{ type = 'move'; from = @(Get-CursorPoint) })
-        $eventArgs.SuppressKeyPress = $true
-    }
-    if ($eventArgs.KeyCode -eq 'ControlKey' -and $null -eq $state.start) {
+    if ($eventArgs.KeyCode -eq 'ControlKey' -and $null -eq $state.start -and
+        [AgentCursorRecorderNative]::GetKeyState(0xA2) -lt 0) {
         $state.start = @{
             point = @(Get-CursorPoint)
             time = [Diagnostics.Stopwatch]::StartNew()
@@ -106,7 +114,8 @@ $window.Add_KeyDown({
 })
 $window.Add_KeyUp({
     param($sender, $eventArgs)
-    if ($eventArgs.KeyCode -ne 'ControlKey' -or $null -eq $state.start) { return }
+    if ($eventArgs.KeyCode -ne 'ControlKey' -or $null -eq $state.start -or
+        [AgentCursorRecorderNative]::GetKeyState(0xA2) -lt 0) { return }
     $start = $state.start
     $state.start = $null
     if ($start.time.Elapsed.TotalSeconds -gt 0.5) {

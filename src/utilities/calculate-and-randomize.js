@@ -1,20 +1,29 @@
-const inOut = (input) => (progress) =>
-  progress < 0.5 ? input(progress * 2) / 2 : 1 - input(2 - progress * 2) / 2;
-const easeInExpo = (n) => n === 0 ? 0 : 2 ** (10 * (n - 1));
-const easeInCirc = (n) => 1 - Math.sqrt(1 - n ** 2);
+const inOutPower = (degree) => (progress) => {
+  const n = progress * 2;
+  if (n < 1) return 0.5 * n ** degree;
+  const secondHalf = (n - 2) ** degree;
+  return degree % 2 ? 0.5 * (secondHalf + 2) : -0.5 * (secondHalf - 2);
+};
 const tweens = [
   (n) => n === 1 ? 1 : 1 - 2 ** (-10 * n),
-  inOut((n) => n ** 5),
-  (n) => (1 - Math.cos(Math.PI * n)) / 2,
-  inOut((n) => n ** 4),
-  inOut(easeInExpo),
-  inOut((n) => n ** 3),
-  inOut(easeInCirc),
+  inOutPower(5),
+  (n) => -0.5 * (Math.cos(Math.PI * n) - 1),
+  inOutPower(4),
+  (n) => {
+    if (n === 0 || n === 1) return n;
+    n *= 2;
+    return n < 1 ? 0.5 * 2 ** (10 * (n - 1)) : 0.5 * (-1 * 2 ** (-10 * (n - 1)) + 2);
+  },
+  inOutPower(3),
+  (n) => {
+    n *= 2;
+    return n < 1 ? -0.5 * (Math.sqrt(1 - n ** 2) - 1) : 0.5 * (Math.sqrt(1 - (n - 2) ** 2) + 1);
+  },
   (n) => n,
-  (n) => Math.sin(Math.PI * n / 2),
-  (n) => 1 - (1 - n) ** 4,
-  (n) => 1 - (1 - n) ** 5,
-  (n) => 1 - (1 - n) ** 3,
+  (n) => Math.sin(n * Math.PI / 2),
+  (n) => -((n - 1) ** 4 - 1),
+  (n) => (n - 1) ** 5 + 1,
+  (n) => (n - 1) ** 3 + 1,
   (n) => Math.sqrt(1 - (n - 1) ** 2),
 ];
 
@@ -43,7 +52,23 @@ function chooseWeighted(values, weights, random) {
 }
 
 export function generate_random_curve_parameters(driver, pre_origin, post_destination, random = Math.random) {
-  const { size, web = false } = driver;
+  const calculate = (size, web) => makeParameters(size, web, pre_origin, post_destination, random);
+  if (typeof driver.manage === 'function') {
+    return driver.manage().window().getRect().then(({ width, height }) => calculate([width, height], true));
+  }
+  if (typeof driver.viewportSize === 'function') {
+    const bounds = driver.viewportSize();
+    if (bounds) return calculate([bounds.width, bounds.height], true);
+    return driver.evaluate(() => [innerWidth, innerHeight]).then(size => calculate(size, true));
+  }
+  if (typeof driver.size === 'function') {
+    const size = driver.size();
+    return typeof size?.then === 'function' ? size.then(value => calculate(value, driver.web)) : calculate(size, driver.web);
+  }
+  return calculate(driver.size, driver.web);
+}
+
+function makeParameters(size, web, pre_origin, post_destination, random) {
   const tween = tweens[randomInteger(0, tweens.length, random)];
   const boundaries = [[20, 45], [45, 75], [75, 100]];
   const boundaryWeights = [0.2, 0.65, 15];
@@ -57,9 +82,10 @@ export function generate_random_curve_parameters(driver, pre_origin, post_destin
   const distortion_mean = randomInteger(80, 110, random) / 100;
   const distortion_st_dev = randomInteger(85, 110, random) / 100;
   const distortion_frequency = randomInteger(25, 70, random) / 100;
+  const [dx, dy] = pre_origin.map((coordinate, axis) => coordinate - post_destination[axis]);
   const target_points = web
     ? randomInteger(...chooseWeighted([[35, 45], [45, 60], [60, 80]], [0.53, 0.32, 0.15], random), random)
-    : Math.max(Math.trunc(Math.hypot(pre_origin[0] - post_destination[0], pre_origin[1] - post_destination[1])), 2);
+    : Math.max(Math.trunc(Math.sqrt(dx ** 2 + dy ** 2)), 2);
 
   if (size?.every(Number.isFinite)) {
     const nearEdge = (point) => point.some((coordinate, axis) =>
